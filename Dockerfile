@@ -4,5 +4,5 @@ WORKDIR /home/node/app
 COPY package*.json ./
 COPY --chown=node:node . .
 RUN npm install
-EXPOSE 1337
+EXPOSE 2001
 CMD [ "npm", "start" ]
