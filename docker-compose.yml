@@ -1,0 +1,11 @@
+services:
+  app:
+    image: sample-nodejs:21
+    container_name: sample-nodejs
+    ports:
+      - "2001:2001"
+    environment:
+      - PORT=2001
+    restart: unless-stopped
+
+

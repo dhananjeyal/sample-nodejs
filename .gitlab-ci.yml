@@ -1,0 +1,122 @@
+stages:
+  - sonarqube
+  - qualitygate
+  - docker
+  - deploy
+
+variables:
+  IMAGE_TAG: $CI_COMMIT_SHORT_SHA
+  IMAGE_NAME: $AWS_ACCOUNT_ID.dkr.ecr.$AWS_DEFAULT_REGION.amazonaws.com/$ECR_REPOSITORY:$IMAGE_TAG
+
+##############################
+# SonarQube Analysis
+##############################
+
+sonarqube:
+  stage: sonarqube
+  image:
+    name: sonarsource/sonar-scanner-cli:latest
+    entrypoint: [""]
+
+  script:
+    - sonar-scanner
+      -Dsonar.projectKey=myapp
+      -Dsonar.sources=.
+      -Dsonar.host.url=$SONAR_HOST_URL
+      -Dsonar.login=$SONAR_TOKEN
+
+##############################
+# Quality Gate
+##############################
+
+qualitygate:
+  stage: qualitygate
+  image:
+    name: sonarsource/sonar-scanner-cli:latest
+    entrypoint: [""]
+
+  script:
+    - |
+      STATUS=$(curl -s -u ${SONAR_TOKEN}: \
+      "$SONAR_HOST_URL/api/qualitygates/project_status?projectKey=myapp" \
+      | jq -r '.projectStatus.status')
+
+      echo "Quality Gate = $STATUS"
+
+      test "$STATUS" = "OK"
+
+##############################
+# Docker Build
+##############################
+
+docker-build:
+  stage: docker
+
+  image: docker:24
+
+  services:
+    - docker:dind
+
+  before_script:
+
+    - apk add --no-cache python3 py3-pip
+    - pip install awscli
+
+    - aws ecr get-login-password \
+      --region $AWS_DEFAULT_REGION \
+      | docker login \
+      --username AWS \
+      --password-stdin \
+      $AWS_ACCOUNT_ID.dkr.ecr.$AWS_DEFAULT_REGION.amazonaws.com
+
+  script:
+
+    - docker build -t $IMAGE_NAME .
+
+    - docker push $IMAGE_NAME
+
+##############################
+# Deploy
+##############################
+
+deploy:
+  stage: deploy
+
+  image: alpine:latest
+
+  before_script:
+
+    - apk add openssh bash
+
+    - mkdir -p ~/.ssh
+
+    - echo "$SSH_PRIVATE_KEY" > ~/.ssh/id_rsa
+
+    - chmod 600 ~/.ssh/id_rsa
+
+    - ssh-keyscan -H $EC2_HOST >> ~/.ssh/known_hosts
+
+  script:
+
+    - |
+      ssh $EC2_USER@$EC2_HOST << EOF
+
+      aws ecr get-login-password \
+      --region $AWS_DEFAULT_REGION \
+      | docker login \
+      --username AWS \
+      --password-stdin \
+      $AWS_ACCOUNT_ID.dkr.ecr.$AWS_DEFAULT_REGION.amazonaws.com
+
+      cd /opt/application
+
+      docker compose pull
+
+      docker compose up -d
+
+      docker image prune -f
+
+      EOF
+
+  only:
+    - main
